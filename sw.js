@@ -1,11 +1,12 @@
 // Gideon Phone PWA Service Worker (app shell caching for offline launch)
-const CACHE_NAME = 'gideon-phone-v1';
+const CACHE_NAME = 'gideon-phone-v2';
 const APP_SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './ai.js',
+  './voices.js',
   './knowledge.js',
   './skills.js',
   './manifest.webmanifest',

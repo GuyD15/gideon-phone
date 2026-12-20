@@ -13,3 +13,7 @@ A standalone, installable Progressive Web App (PWA) version of Gideon that runs 
 2. Push the files in this folder to the `main` branch.
 3. In the repository **Settings -> Pages**, set Source to **Deploy from a branch**, select `main` and `/ (root)`, and save.
 4. Open `https://guyd15.github.io/gideon-phone/` in Chrome on Android and tap **Menu (⋮) -> Add to Home screen -> Install**.
+
+## Changing Gideon's voice
+
+Say or type: "use a female voice", "use a male voice", "sound Australian", "sound British", "sound American", "speak faster", "speak slower", "change your voice", "use your default voice", or "what voices can you use". Gideon picks from the voices installed on your phone, confirms the change aloud in the new voice, and remembers it (and the speed) in the browser's storage. If the requested accent or gender isn't available, Gideon says so and lists what is available. Settings has a voice picker with a Preview Voice button.

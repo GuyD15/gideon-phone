@@ -21,6 +21,15 @@ import {
   tryPhoneSkill,
   formatDuration,
 } from './skills.js';
+import {
+  handleVoiceRequest,
+  parseVoiceRequest,
+  defaultVoice,
+  findSavedVoice,
+  describeVoice,
+  sortVoices,
+  voiceId,
+} from './voices.js';
 
 const chat = document.getElementById('chat');
 const form = document.getElementById('composer');
@@ -75,6 +84,9 @@ const customGreetingInput = document.getElementById('customGreetingInput');
 const customInstrInput = document.getElementById('customInstrInput');
 const voiceRateInput = document.getElementById('voiceRateInput');
 const voiceRateVal = document.getElementById('voiceRateVal');
+const voiceSelect = document.getElementById('voiceSelect');
+const previewVoiceBtn = document.getElementById('previewVoiceBtn');
+const voiceSelectNote = document.getElementById('voiceSelectNote');
 const saveSettingsBtn = document.getElementById('saveSettingsBtn');
 const resetSettingsBtn = document.getElementById('resetSettingsBtn');
 
@@ -161,21 +173,31 @@ function stopLipSync() {
   corgiHead.style.transform = '';
 }
 
-// --- Speech Synthesis (prefer British Male voice on Android) ---
+// --- Speech Synthesis (saved choice, otherwise British Male voice on Android) ---
 let preferredVoice = null;
+function allVoices() {
+  if (!('speechSynthesis' in window)) return [];
+  try { return window.speechSynthesis.getVoices() || []; } catch { return []; }
+}
 function pickVoice() {
-  if (!('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices() || [];
+  const voices = allVoices();
   if (!voices.length) return null;
-  const gbMale = voices.find((v) => /en[-_]GB/i.test(v.lang) && /male|ryan|daniel|george|arthur|oliver|gbd/i.test(v.name));
-  const gbAny = voices.find((v) => /en[-_]GB/i.test(v.lang));
-  const enAny = voices.find((v) => /^en/i.test(v.lang));
-  preferredVoice = gbMale || gbAny || enAny || voices[0];
+  preferredVoice = findSavedVoice(voices, prefs) || defaultVoice(voices);
   return preferredVoice;
+}
+function waitForVoices(timeoutMs = 1500) {
+  const now = allVoices();
+  if (now.length || !('speechSynthesis' in window)) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; resolve(allVoices()); };
+    try { window.speechSynthesis.addEventListener('voiceschanged', finish, { once: true }); } catch {}
+    setTimeout(finish, timeoutMs);
+  });
 }
 if ('speechSynthesis' in window) {
   pickVoice();
-  window.speechSynthesis.onvoiceschanged = pickVoice;
+  try { window.speechSynthesis.addEventListener('voiceschanged', () => { pickVoice(); refreshVoiceSelect(); }); } catch {}
 }
 
 let speaking = false;
@@ -661,7 +683,35 @@ function populateSettings() {
   customInstrInput.value = prefs.customInstructions || '';
   voiceRateInput.value = String(prefs.voiceRate || 1.0);
   voiceRateVal.textContent = Number(voiceRateInput.value).toFixed(2) + 'x';
+  refreshVoiceSelect();
 }
+
+function refreshVoiceSelect() {
+  if (!voiceSelect) return;
+  const voices = allVoices();
+  const prevChoice = voiceSelect.dataset.dirty === '1' ? voiceSelect.value : null;
+  voiceSelect.innerHTML = '';
+  const auto = document.createElement('option');
+  auto.value = '';
+  const d = defaultVoice(voices);
+  auto.textContent = 'Default' + (d ? ' (' + describeVoice(d) + ')' : ' (British male if available)');
+  voiceSelect.appendChild(auto);
+  for (const v of sortVoices(voices)) {
+    const opt = document.createElement('option');
+    opt.value = voiceId(v);
+    opt.textContent = describeVoice(v) + (v.localService === false ? ' - online' : '');
+    voiceSelect.appendChild(opt);
+  }
+  const saved = findSavedVoice(voices, prefs);
+  voiceSelect.value = prevChoice !== null ? prevChoice : (saved ? voiceId(saved) : '');
+  if (voiceSelectNote) {
+    voiceSelectNote.textContent = voices.length
+      ? voices.length + ' voice' + (voices.length === 1 ? '' : 's') + ' available from this phone. You can also say "use a female voice", "sound Australian", "speak faster", or "what voices can you use".'
+      : "No voices reported by this browser yet. Voices come from your phone's text-to-speech engine.";
+  }
+}
+
+if (voiceSelect) voiceSelect.onchange = () => { voiceSelect.dataset.dirty = '1'; };
 
 voiceRateInput.oninput = () => {
   voiceRateVal.textContent = Number(voiceRateInput.value).toFixed(2) + 'x';
@@ -670,16 +720,38 @@ voiceRateInput.oninput = () => {
 settingsBtn.onclick = () => { populateSettings(); settingsModal.classList.remove('hidden'); };
 closeSettingsBtn.onclick = () => settingsModal.classList.add('hidden');
 
+previewVoiceBtn.onclick = () => {
+  unlockAudio();
+  const voices = allVoices();
+  const chosen = voiceSelect.value ? voices.find((v) => voiceId(v) === voiceSelect.value) : defaultVoice(voices);
+  const before = preferredVoice;
+  const beforeRate = prefs.voiceRate;
+  if (chosen) preferredVoice = chosen;
+  prefs = { ...prefs, voiceRate: parseFloat(voiceRateInput.value) || 1.0 };
+  speak('Hello Guy! This is how I sound with ' + describeVoice(chosen) + '.', true).finally(() => {
+    prefs = { ...prefs, voiceRate: beforeRate };
+    preferredVoice = before;
+    pickVoice();
+  });
+};
+
 saveSettingsBtn.onclick = () => {
   const prevModel = prefs.modelId;
+  const voices = allVoices();
+  const selVoice = voiceSelect.value ? voices.find((v) => voiceId(v) === voiceSelect.value) : null;
+  voiceSelect.dataset.dirty = '';
   prefs = savePrefs({
+    voiceURI: selVoice ? voiceId(selVoice) : '',
+    voiceName: selVoice ? selVoice.name : '',
+    voiceLang: selVoice ? selVoice.lang : '',
     modelId: modelSelect.value,
     customGreeting: customGreetingInput.value.trim(),
     customInstructions: customInstrInput.value.trim(),
     voiceRate: parseFloat(voiceRateInput.value) || 1.0,
   });
   settingsModal.classList.add('hidden');
-  addMsg('Settings saved on your phone.', 'bot');
+  pickVoice();
+  addMsg('Settings saved on your phone.' + (preferredVoice ? ' Voice: ' + describeVoice(preferredVoice) + '.' : ''), 'bot');
   if (prevModel !== prefs.modelId && ai.isReady()) {
     aiBar.classList.remove('ready');
     loadAiBtn.classList.remove('hidden');
@@ -691,6 +763,8 @@ saveSettingsBtn.onclick = () => {
 
 resetSettingsBtn.onclick = () => {
   prefs = resetPrefs();
+  voiceSelect.dataset.dirty = '';
+  pickVoice();
   populateSettings();
   addMsg('Settings reset to defaults.', 'bot');
 };
@@ -753,8 +827,33 @@ async function send(text) {
   let replyText = '';
   let sources = [];
   let action = null;
+  let voiceChangedReply = false;
 
   try {
+    // 0. Voice change requests (voice choice / speed), handled locally and honestly
+    const voiceReq = parseVoiceRequest(clean);
+    let voiceRes = null;
+    if (voiceReq) {
+      const voices = voiceReq.type === 'speed' ? allVoices() : await waitForVoices();
+      voiceRes = handleVoiceRequest(clean, { voices, current: preferredVoice || pickVoice(), prefs });
+    }
+    if (voiceRes && voiceRes.handled) {
+      if (voiceRes.changed) {
+        const patch = {};
+        if (voiceRes.voice) {
+          if (voiceReq.type === 'default') {
+            patch.voiceURI = ''; patch.voiceName = ''; patch.voiceLang = '';
+          } else {
+            patch.voiceURI = voiceId(voiceRes.voice); patch.voiceName = voiceRes.voice.name; patch.voiceLang = voiceRes.voice.lang;
+          }
+          preferredVoice = voiceRes.voice;
+        }
+        if (typeof voiceRes.rate === 'number') patch.voiceRate = voiceRes.rate;
+        prefs = savePrefs(patch);
+      }
+      replyText = voiceRes.reply;
+      voiceChangedReply = true;
+    } else {
     // 1. Check deterministic local phone skills first
     const skillRes = await tryPhoneSkill(clean, { history });
     if (skillRes.handled) {
@@ -774,6 +873,7 @@ async function send(text) {
         replyText = buildFallbackGroundedReply(clean, grounding);
       }
     }
+    }
   } catch (err) {
     replyText = 'I ran into an issue answering that, Guy—and I will not guess. Please try again.';
   }
@@ -784,7 +884,7 @@ async function send(text) {
   await executeAction(action);
   busy = false;
 
-  await speak(replyText);
+  await speak(replyText, voiceChangedReply);
   if (conversationMode) {
     scheduleRestart(350);
   } else {

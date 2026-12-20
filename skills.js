@@ -12,6 +12,9 @@ export const DEFAULT_PREFS = {
   customGreeting: '',
   customInstructions: '',
   voiceRate: 1.0,
+  voiceURI: '',
+  voiceName: '',
+  voiceLang: '',
   voicePitch: 1.0,
   modelId: 'Llama-3.2-1B-Instruct',
   learningCheckPrompt: true,
@@ -243,7 +246,7 @@ export async function tryPhoneSkill(text, ctx = {}) {
     return {
       handled: true,
       reply:
-        'On your phone, I can have hands-free voice conversations, discuss theories (separating established facts from speculation), help you learn new topics with Wikipedia sources, brainstorm and save invention plans, keep notes, set timers, do math, check weather, open websites, and export or share your saved plans. Because I run inside your phone browser, I cannot control Android system settings, other native apps, or rewrite my own hosted code—though you can customize my greeting and instructions in Settings.',
+        'On your phone, I can have hands-free voice conversations, discuss theories (separating established facts from speculation), help you learn new topics with Wikipedia sources, brainstorm and save invention plans, keep notes, set timers, do math, check weather, open websites, and export or share your saved plans. Because I run inside your phone browser, I cannot control Android system settings, other native apps, or rewrite my own hosted code—though you can customize my greeting and instructions in Settings. You can also change how I sound: say "use a female voice", "sound Australian", "speak faster", or "what voices can you use".',
     };
   }
 

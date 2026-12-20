@@ -202,8 +202,16 @@
         <textarea id="customInstrInput" rows="3" placeholder="e.g., Give me fun analogies when teaching science"></textarea>
       </label>
       <label>
+        <span>Gideon's Voice</span>
+        <select id="voiceSelect"></select>
+      </label>
+      <div class="settings-actions">
+        <button type="button" id="previewVoiceBtn" class="ghost-btn">Preview Voice</button>
+      </div>
+      <p class="small-note" id="voiceSelectNote">Voices come from your phone's text-to-speech engine.</p>
+      <label>
         <span>Voice Speed: <strong id="voiceRateVal">1.0x</strong></span>
-        <input type="range" id="voiceRateInput" min="0.75" max="1.35" step="0.05" value="1.0">
+        <input type="range" id="voiceRateInput" min="0.6" max="1.6" step="0.05" value="1.0">
       </label>
       <div class="settings-actions">
         <button type="button" id="saveSettingsBtn" class="btn-yes">Save Settings</button>
