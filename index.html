@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gideon — Phone Companion</title>
+<meta name="theme-color" content="#070b16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="orb" id="orb"></div>
+    <div>
+      <h1>GIDEON</h1>
+      <div class="sub" id="statusLine">Standalone Phone Mode</div>
+    </div>
+  </div>
+  <div class="header-actions">
+    <button type="button" id="savedBtn" class="ghost-btn" title="Saved Notes &amp; Invention Plans">Saved</button>
+    <button type="button" id="settingsBtn" class="ghost-btn" title="AI Model &amp; Preferences">Settings</button>
+    <button type="button" id="resetBtn" class="ghost-btn" title="Start a fresh conversation">New</button>
+    <label class="toggle" title="Speak replies aloud"><input type="checkbox" id="voiceToggle" checked><span>Voice</span></label>
+  </div>
+</header>
+
+<section class="ai-bar" id="aiBar">
+  <div class="ai-bar-top">
+    <span id="aiStatusText">On-device AI not loaded yet (first download ~700 MB, works offline after)</span>
+    <button type="button" id="loadAiBtn" class="ai-load-btn">Load On-Device AI</button>
+  </div>
+  <div class="ai-progress-wrap hidden" id="aiProgressWrap">
+    <div class="ai-progress-fill" id="aiProgressFill"></div>
+  </div>
+</section>
+
+<div class="audio-error hidden" id="audioError" role="alert">
+  <span id="audioErrorText"></span>
+  <button type="button" id="dismissAudioErr" class="ghost-btn">Dismiss</button>
+</div>
+
+<div class="timer-banner hidden" id="timerBanner">
+  <span id="timerText">⏱️ 00:00</span>
+  <button type="button" id="cancelTimerBtn" class="ghost-btn">Cancel</button>
+</div>
+
+<section class="stage" id="stage" aria-label="Gideon Corgi Companion">
+  <div class="corgi-wrap" id="corgiWrap" data-state="idle">
+    <div class="corgi-halo"></div>
+    <svg id="corgiSvg" class="corgi-svg" viewBox="0 0 260 220" role="img" aria-label="Gideon the Corgi">
+      <defs>
+        <linearGradient id="furMain" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f3a847"/>
+          <stop offset="100%" stop-color="#d97b29"/>
+        </linearGradient>
+        <linearGradient id="earInner" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffd2cf"/>
+          <stop offset="100%" stop-color="#f39c9b"/>
+        </linearGradient>
+        <linearGradient id="collarGrad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#1d63dc"/>
+          <stop offset="50%" stop-color="#38d6ff"/>
+          <stop offset="100%" stop-color="#1d63dc"/>
+        </linearGradient>
+      </defs>
+
+      <g class="think-dots" aria-hidden="true">
+        <circle class="td td1" cx="206" cy="54" r="5"/>
+        <circle class="td td2" cx="220" cy="40" r="7"/>
+        <circle class="td td3" cx="236" cy="24" r="9"/>
+      </g>
+
+      <g class="corgi-body">
+        <ellipse cx="130" cy="196" rx="68" ry="34" fill="url(#furMain)"/>
+        <path d="M84 176 Q130 222 176 176 Q162 162 130 165 Q98 162 84 176 Z" fill="#fffaf2"/>
+        <path d="M83 166 Q130 183 177 166 L174 176 Q130 193 86 176 Z" fill="url(#collarGrad)"/>
+        <circle cx="130" cy="187" r="10" fill="#ffd166" stroke="#b37b00" stroke-width="1.5"/>
+        <text x="130" y="191" text-anchor="middle" font-size="11" font-weight="800" fill="#0b1530">G</text>
+      </g>
+
+      <g class="corgi-head">
+        <g class="ear ear-left">
+          <path d="M72 95 L44 26 Q40 16 52 21 L104 62 Z" fill="url(#furMain)" stroke="#b45a16" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M73 84 L54 35 L95 65 Z" fill="url(#earInner)"/>
+        </g>
+        <g class="ear ear-right">
+          <path d="M188 95 L216 26 Q220 16 208 21 L156 62 Z" fill="url(#furMain)" stroke="#b45a16" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M187 84 L206 35 L165 65 Z" fill="url(#earInner)"/>
+        </g>
+
+        <path d="M68 112 C64 72 94 54 130 54 C166 54 196 72 192 112 C190 144 166 168 130 168 C94 168 70 144 68 112 Z" fill="url(#furMain)"/>
+        <path d="M120 56 Q130 54 140 56 L146 106 C172 108 184 124 180 142 C174 160 154 168 130 168 C106 168 86 160 80 142 C76 124 88 108 114 106 Z" fill="#fffaf2"/>
+
+        <ellipse cx="101" cy="91" rx="9" ry="4.5" fill="#fff4e0" transform="rotate(-10 101 91)"/>
+        <ellipse cx="159" cy="91" rx="9" ry="4.5" fill="#fff4e0" transform="rotate(10 159 91)"/>
+
+        <g class="eyes">
+          <g class="eye eye-left">
+            <circle cx="101" cy="108" r="9.5" fill="#1d1b22"/>
+            <circle cx="98" cy="104.5" r="3.2" fill="#ffffff"/>
+            <circle cx="104" cy="111" r="1.4" fill="#ffffff" opacity="0.8"/>
+          </g>
+          <g class="eye eye-right">
+            <circle cx="159" cy="108" r="9.5" fill="#1d1b22"/>
+            <circle cx="156" cy="104.5" r="3.2" fill="#ffffff"/>
+            <circle cx="162" cy="111" r="1.4" fill="#ffffff" opacity="0.8"/>
+          </g>
+          <rect class="eyelid" x="89" y="96" width="24" height="24" rx="10" fill="#f3a847"/>
+          <rect class="eyelid" x="147" y="96" width="24" height="24" rx="10" fill="#f3a847"/>
+        </g>
+
+        <ellipse cx="86" cy="126" rx="9" ry="5" fill="#ff8f9b" opacity="0.45"/>
+        <ellipse cx="174" cy="126" rx="9" ry="5" fill="#ff8f9b" opacity="0.45"/>
+
+        <path d="M119 122 C119 116 141 116 141 122 C141 129 135 133 130 133 C125 133 119 129 119 122 Z" fill="#231f24"/>
+        <ellipse cx="126" cy="121" rx="3.5" ry="1.8" fill="#6b6370" opacity="0.7"/>
+
+        <path d="M130 133 L130 140" stroke="#3a2820" stroke-width="2.4" stroke-linecap="round"/>
+        <path id="mouthSmile" d="M114 140 Q122 146 130 140 Q138 146 146 140" fill="none" stroke="#3a2820" stroke-width="2.5" stroke-linecap="round"/>
+        <g id="mouthOpenGroup" opacity="0">
+          <ellipse id="mouthCavity" cx="130" cy="147" rx="14" ry="4" fill="#5e1b26" stroke="#3a2820" stroke-width="2"/>
+          <ellipse id="mouthTongue" cx="130" cy="151" rx="9" ry="3" fill="#ff7d8f"/>
+        </g>
+      </g>
+    </svg>
+  </div>
+
+  <div class="stage-controls">
+    <div class="stage-btn-row">
+      <div class="state-pill" id="statePill" data-state="idle">
+        <span class="dot"></span>
+        <span id="stateText">Ready</span>
+      </div>
+      <button type="button" id="convoBtn" class="convo-btn">
+        <span class="convo-icon" id="convoIcon">🎙️</span>
+        <span id="convoLabel">Start Conversation</span>
+      </button>
+      <button type="button" id="testVoiceBtn" class="ghost-btn" title="Test Gideon's spoken voice">🔊 Test</button>
+    </div>
+    <div class="stage-hint" id="stageHint">Tap Start Conversation to talk face-to-face · Say "goodbye Gideon" to stop</div>
+  </div>
+</section>
+
+<main id="chat" aria-live="polite"></main>
+
+<section class="chips" id="chips">
+  <button data-cmd="Let's invent something cool together">Invent an idea</button>
+  <button data-cmd="Teach me how black holes work">Learn a topic</button>
+  <button data-cmd="Save our invention plan">Save plan</button>
+  <button data-cmd="Set a timer for 5 minutes">5m timer</button>
+  <button data-cmd="What's the weather?">Weather</button>
+  <button data-cmd="Show my notes">Notes</button>
+  <button data-cmd="Show my saved plans">Plans</button>
+  <button data-cmd="Help">Help</button>
+</section>
+
+<form id="composer" autocomplete="off">
+  <button type="button" id="mic" class="mic" title="Single voice message" aria-label="Single voice message">🎙️</button>
+  <input id="text" placeholder="Ask Gideon, learn something, or brainstorm an invention…" enterkeyhint="send">
+  <button type="submit" id="send" aria-label="Send">➤</button>
+</form>
+
+<!-- Saved Notes & Invention Plans Drawer -->
+<div class="modal hidden" id="savedModal" role="dialog" aria-label="Saved Notes and Plans">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Saved on Phone</h2>
+      <button type="button" class="ghost-btn" id="closeSavedBtn">Close</button>
+    </div>
+    <div class="tab-row">
+      <button type="button" class="tab-btn active" id="tabPlans">Invention Plans</button>
+      <button type="button" class="tab-btn" id="tabNotes">Notes</button>
+    </div>
+    <div class="modal-body" id="savedBody"></div>
+  </div>
+</div>
+
+<!-- Settings & AI Model Drawer -->
+<div class="modal hidden" id="settingsModal" role="dialog" aria-label="Gideon Settings">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Gideon Phone Settings</h2>
+      <button type="button" class="ghost-btn" id="closeSettingsBtn">Close</button>
+    </div>
+    <div class="modal-body settings-form">
+      <label>
+        <span>On-Device AI Model (WebGPU)</span>
+        <select id="modelSelect"></select>
+      </label>
+      <p class="small-note">Models download once into your phone's browser cache and work offline afterward. No account or API key needed.</p>
+      <label>
+        <span>Custom Greeting (optional)</span>
+        <input type="text" id="customGreetingInput" placeholder="Leave blank for default greeting">
+      </label>
+      <label>
+        <span>Custom Instructions (lightweight self-tuning)</span>
+        <textarea id="customInstrInput" rows="3" placeholder="e.g., Give me fun analogies when teaching science"></textarea>
+      </label>
+      <label>
+        <span>Voice Speed: <strong id="voiceRateVal">1.0x</strong></span>
+        <input type="range" id="voiceRateInput" min="0.75" max="1.35" step="0.05" value="1.0">
+      </label>
+      <div class="settings-actions">
+        <button type="button" id="saveSettingsBtn" class="btn-yes">Save Settings</button>
+        <button type="button" id="resetSettingsBtn" class="btn-no">Reset Defaults</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
