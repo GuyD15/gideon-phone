@@ -1,5 +1,7 @@
-// Gideon Phone PWA Service Worker (app shell caching for offline launch)
-const CACHE_NAME = 'gideon-phone-v2';
+// Gideon PWA Service Worker (computers & phones)
+// Network-first with cache: 'no-store' so returning users get updates immediately;
+// falls back to the cached app shell only when offline.
+const CACHE_NAME = 'gideon-phone-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,6 +11,7 @@ const APP_SHELL = [
   './voices.js',
   './knowledge.js',
   './skills.js',
+  './queue.js',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',
@@ -17,7 +20,11 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(APP_SHELL.map((u) =>
+        fetch(u, { cache: 'no-store' }).then((res) => (res && res.ok ? cache.put(u, res) : null)).catch(() => null)
+      ))
+    ).catch(() => {})
   );
   self.skipWaiting();
 });
@@ -26,26 +33,24 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(event.request, { cache: 'no-store' })
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(event.request).then((cached) => cached || caches.match('./index.html'))
+      )
   );
 });

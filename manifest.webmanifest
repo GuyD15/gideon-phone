@@ -1,11 +1,11 @@
 {
   "name": "Gideon",
   "short_name": "Gideon",
-  "description": "Gideon — standalone talking corgi AI companion for your phone",
+  "description": "Gideon — standalone talking corgi AI companion for computers and phones",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#070b16",
   "theme_color": "#070b16",
   "icons": [

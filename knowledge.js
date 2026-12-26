@@ -235,8 +235,41 @@ function decodeEntities(str) {
     .replace(/&gt;/g, '>');
 }
 
-export async function lookupWikipedia(query, fetchImpl = globalThis.fetch) {
+// Slow Wikipedia lookups must never stall a reply: the whole lookup (search +
+// extract) gets one shared time budget, then it is aborted.
+export const WIKI_TIMEOUT_MS = 2800;
+
+async function fetchWithBudget(fetchImpl, url, options, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error('Wikipedia lookup timed out');
+  if (typeof AbortController === 'undefined') {
+    return Promise.race([
+      fetchImpl(url, options),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Wikipedia lookup timed out')), remaining)),
+    ]);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), remaining);
+  try {
+    return await fetchImpl(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Greetings and small talk never need a Wikipedia lookup.
+const TRIVIAL_RE =
+  /^(?:(?:hey|hi|hello|yo|hiya|howdy)(?:\s+(?:there|gideon))?|good\s+(?:morning|afternoon|evening|night)(?:\s+gideon)?|how\s+(?:are|r)\s+(?:you|u)(?:\s+doing|\s+today)?|how(?:'s|\s+is)\s+it\s+going|what(?:'s|\s+is)\s+up|sup|thanks?(?:\s+you)?(?:\s+gideon)?|thank\s+you(?:\s+so\s+much)?|ok(?:ay)?|cool|nice|great|awesome|lol|haha|yes|no|yeah|nope|bye|goodbye|see\s+you|talk\s+later|who\s+are\s+you|what(?:'s|\s+is)\s+your\s+name|are\s+you\s+there|can\s+you\s+hear\s+me|i(?:'m|\s+am)\s+(?:good|fine|great|ok|okay|tired|bored|happy|sad))[\s!.,?]*$/i;
+
+export function isTrivialConversation(text) {
+  const t = (text || '').trim().replace(/^(?:hey\s+)?gideon[,\s]+/i, '');
+  return !t || TRIVIAL_RE.test(t);
+}
+
+export async function lookupWikipedia(query, fetchImpl = globalThis.fetch, options = {}) {
   if (!query || typeof fetchImpl !== 'function') return null;
+  const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : WIKI_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   const headers = typeof window === 'undefined'
     ? { Accept: 'application/json', 'User-Agent': 'GideonPhone/1.0 (standalone learning assistant)' }
     : {};
@@ -244,7 +277,7 @@ export async function lookupWikipedia(query, fetchImpl = globalThis.fetch) {
     const searchUrl =
       'https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&origin=*&srsearch=' +
       encodeURIComponent(query);
-    const searchRes = await fetchImpl(searchUrl, { headers });
+    const searchRes = await fetchWithBudget(fetchImpl, searchUrl, { headers }, deadline);
     if (!searchRes.ok) return null;
     const searchData = await searchRes.json();
     const hits = (searchData && searchData.query && searchData.query.search) || [];
@@ -255,7 +288,7 @@ export async function lookupWikipedia(query, fetchImpl = globalThis.fetch) {
     const extractUrl =
       'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=' +
       encodeURIComponent(topTitle);
-    const extRes = await fetchImpl(extractUrl, { headers });
+    const extRes = await fetchWithBudget(fetchImpl, extractUrl, { headers }, deadline);
     if (extRes.ok) {
       const extData = await extRes.json();
       const pages = extData && extData.query && extData.query.pages;
@@ -297,15 +330,17 @@ export async function groundQuery(text, recentMessages = [], options = {}) {
 
   const verified = matchVerifiedFact(text, recentMessages);
 
+  const trivial = isTrivialConversation(text) && !correction;
+
   let wiki = null;
-  if (online && (factual || theory || correction) && !verified) {
+  if (online && !trivial && (factual || theory || correction) && !verified) {
     let searchTarget = text;
     if (correction && recentMessages.length > 0) {
       const prevUser = [...recentMessages].reverse().find((m) => m.role === 'user' && !isCorrectionMessage(m.content));
       if (prevUser) searchTarget = prevUser.content;
     }
     const q = buildSearchQuery(searchTarget, recentMessages);
-    wiki = await lookupWikipedia(q, fetchImpl);
+    wiki = await lookupWikipedia(q, fetchImpl, { timeoutMs: options.timeoutMs });
   }
 
   let verifiedFromPrev = null;
@@ -327,6 +362,7 @@ export async function groundQuery(text, recentMessages = [], options = {}) {
     theory,
     learning,
     factual,
+    trivial,
     online,
     verified: activeVerified,
     wiki,
@@ -354,7 +390,7 @@ export function buildGroundingInstruction(grounding) {
 
   if (grounding.correction) {
     parts.push(
-      'Guy is pointing out a possible error in your previous reply. Acknowledge it warmly without being defensive, re-state the verified fact above if available, or clearly admit you cannot verify it right now if offline.'
+      'The user is pointing out a possible error in your previous reply. Acknowledge it warmly without being defensive, re-state the verified fact above if available, or clearly admit you cannot verify it right now if offline.'
     );
   }
 
@@ -366,7 +402,7 @@ export function buildGroundingInstruction(grounding) {
 
   if (grounding.learning) {
     parts.push(
-      'Guy wants to learn. Explain the concept clearly in plain language, and end with one short check-your-understanding question.'
+      'The user wants to learn. Explain the concept clearly in plain language, and end with one short check-your-understanding question.'
     );
   }
 
@@ -405,7 +441,7 @@ export function enforceAccuracyGuard(replyText, grounding) {
 export function buildFallbackGroundedReply(userText, grounding) {
   if (grounding.verified) {
     let reply = grounding.correction
-      ? 'Good catch, Guy—thank you for calling that out. Let me correct that: ' + grounding.verified.fact
+      ? 'Good catch—thank you for calling that out. Let me correct that: ' + grounding.verified.fact
       : grounding.verified.fact;
     if ((grounding.learning || !grounding.correction) && grounding.verified.checkQuestion) {
       reply += ' ' + grounding.verified.checkQuestion;
@@ -422,7 +458,7 @@ export function buildFallbackGroundedReply(userText, grounding) {
     }
     const summary = picked.join(' ').trim();
     let reply = grounding.correction
-      ? 'Good catch, Guy—let me double-check that. According to Wikipedia (' + grounding.wiki.title + '): ' + summary
+      ? 'Good catch—let me double-check that. According to Wikipedia (' + grounding.wiki.title + '): ' + summary
       : grounding.theory
         ? 'Established fact from Wikipedia (' + grounding.wiki.title + '): ' + summary + ' Theory and speculation: beyond what is verified here, deeper explanations remain open hypotheses rather than proven fact.'
         : summary;
@@ -434,8 +470,8 @@ export function buildFallbackGroundedReply(userText, grounding) {
 
   if (grounding.correction) {
     return grounding.online
-      ? 'Good catch, Guy. I could not pull up a verified source for that exact point right now, so I will not guess. If you tell me the exact topic name, I can check Wikipedia for you.'
-      : 'Good catch, Guy. I am offline right now so I cannot verify that against a source, and I would rather admit I am unsure than guess.';
+      ? 'Good catch. I could not pull up a verified source for that exact point right now, so I will not guess. If you tell me the exact topic name, I can check Wikipedia for you.'
+      : 'Good catch. I am offline right now so I cannot verify that against a source, and I would rather admit I am unsure than guess.';
   }
 
   if (grounding.theory) {
@@ -443,6 +479,6 @@ export function buildFallbackGroundedReply(userText, grounding) {
   }
 
   return grounding.online
-    ? 'I am not sure about that and I do not want to guess or give you false information, Guy. Tap "Load On-Device AI" to enable full conversation, or ask me a specific factual question and I will check Wikipedia for you.'
+    ? 'I am not sure about that and I do not want to guess or give you false information. Tap "Load On-Device AI" to enable full conversation, or ask me a specific factual question and I will check Wikipedia for you.'
     : 'I am offline right now and my on-device AI model is not loaded yet, so I am not sure and will not guess. Once the on-device AI is downloaded, we can chat offline too.';
 }

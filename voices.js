@@ -203,12 +203,12 @@ export function handleVoiceRequest(text, { voices = [], current = null, prefs = 
 
   if (req.type === 'speed') {
     if (req.dir === 'normal') {
-      if (Math.abs(rate - 1.0) < 0.001) return { handled: true, changed: false, reply: 'I am already speaking at my normal speed, Guy.' };
+      if (Math.abs(rate - 1.0) < 0.001) return { handled: true, changed: false, reply: 'I am already speaking at my normal speed.' };
       return { handled: true, changed: true, rate: 1.0, reply: 'Okay, I am back to my normal speaking speed.' };
     }
     const next = clampRate(rate + (req.dir === 'faster' ? RATE_STEP : -RATE_STEP));
     if (Math.abs(next - rate) < 0.001) {
-      return { handled: true, changed: false, reply: 'I am already speaking as ' + (req.dir === 'faster' ? 'fast' : 'slowly') + ' as I can, Guy. My speed is ' + Math.round(rate * 100) + ' percent of normal.' };
+      return { handled: true, changed: false, reply: 'I am already speaking as ' + (req.dir === 'faster' ? 'fast' : 'slowly') + ' as I can. My speed is ' + Math.round(rate * 100) + ' percent of normal.' };
     }
     return { handled: true, changed: true, rate: next, reply: 'Okay, I will speak ' + req.dir + ' now. This is ' + Math.round(next * 100) + ' percent of my normal speed.' };
   }
@@ -275,7 +275,7 @@ export function handleVoiceRequest(text, { voices = [], current = null, prefs = 
     return {
       handled: true,
       changed: false,
-      reply: "Sorry Guy, this phone doesn't have " + (/^[aeiou]/i.test(want) ? 'an ' : 'a ') + want + ' voice installed, so my voice has not changed. I am still using ' + curDesc + '. ' +
+      reply: "Sorry, this phone doesn't have " + (/^[aeiou]/i.test(want) ? 'an ' : 'a ') + want + ' voice installed, so my voice has not changed. I am still using ' + curDesc + '. ' +
         (accents.length ? 'Accents available here: ' + accents.join(', ') + '. ' : '') +
         'Available voices: ' + listForSpeech(voices) + '. You can add more voices in your phone\'s text-to-speech settings.',
     };
@@ -305,7 +305,7 @@ export function handleVoiceRequest(text, { voices = [], current = null, prefs = 
   }
 
   if (current && voiceId(pick) === voiceId(current)) {
-    return { handled: true, changed: false, voice: pick, reply: 'I am already using ' + describeVoice(pick) + ', Guy.' };
+    return { handled: true, changed: false, voice: pick, reply: 'I am already using ' + describeVoice(pick) + '.' };
   }
   return { handled: true, changed: true, voice: pick, reply: 'Okay, I am now using ' + describeVoice(pick) + '. How does this sound?' };
 }

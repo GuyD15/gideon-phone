@@ -30,6 +30,7 @@ import {
   sortVoices,
   voiceId,
 } from './voices.js';
+import { createMessageQueue, combineQueuedMessages, takeNewSentences } from './queue.js';
 
 const chat = document.getElementById('chat');
 const form = document.getElementById('composer');
@@ -89,6 +90,26 @@ const previewVoiceBtn = document.getElementById('previewVoiceBtn');
 const voiceSelectNote = document.getElementById('voiceSelectNote');
 const saveSettingsBtn = document.getElementById('saveSettingsBtn');
 const resetSettingsBtn = document.getElementById('resetSettingsBtn');
+const ownerNameInput = document.getElementById('ownerNameInput');
+const shareBtn = document.getElementById('shareBtn');
+const shareSettingsBtn = document.getElementById('shareSettingsBtn');
+const nameHint = document.getElementById('nameHint');
+const nameHintInput = document.getElementById('nameHintInput');
+const nameHintSave = document.getElementById('nameHintSave');
+const nameHintSkip = document.getElementById('nameHintSkip');
+
+// The user's chosen name (stored only in this browser), or '' for neutral phrasing.
+function ownerLabel() {
+  return prefs && typeof prefs.owner === 'string' ? prefs.owner.trim() : '';
+}
+function helloLine() {
+  const n = ownerLabel();
+  return n ? 'Hello ' + n + '!' : 'Hello!';
+}
+function nameComma() {
+  const n = ownerLabel();
+  return n ? ', ' + n : '';
+}
 
 const ai = new GideonLocalAI();
 let prefs = getPrefs();
@@ -201,6 +222,15 @@ if ('speechSynthesis' in window) {
 }
 
 let speaking = false;
+let speechSession = 0;
+
+// Stop Gideon's current speech right away (used when the user sends or says something new).
+function interruptSpeech() {
+  speechSession++;
+  try { window.speechSynthesis.cancel(); } catch {}
+  stopLipSync();
+  speaking = false;
+}
 let audioUnlocked = false;
 let sharedAudioCtx = null;
 
@@ -304,15 +334,16 @@ async function speak(text, forceSpeak = false) {
     return;
   }
   try { window.speechSynthesis.cancel(); } catch {}
+  const mySession = ++speechSession;
   speaking = true;
-  stopRecognition();
+  spokenText = text;
   setVisualState('speaking');
   startLipSync();
 
   const chunks = splitIntoChunks(text);
   let lastErr = null;
   for (const ch of chunks) {
-    if (!speaking) break;
+    if (!speaking || mySession !== speechSession) break;
     const err = await speakChunk(ch);
     if (err) {
       lastErr = err;
@@ -320,6 +351,7 @@ async function speak(text, forceSpeak = false) {
     }
   }
 
+  if (mySession !== speechSession) return; // interrupted by a new message
   stopLipSync();
   speaking = false;
   setVisualState('idle');
@@ -329,7 +361,7 @@ async function speak(text, forceSpeak = false) {
 testVoiceBtn.onclick = () => {
   unlockAudio();
   clearAudioError();
-  speak('Hello Guy! Gideon here, loud and clear on your phone.', true);
+  speak(helloLine() + ' Gideon here, loud and clear.', true);
 };
 
 // --- Chat UI ---
@@ -365,48 +397,80 @@ function addMsg(text, who, sources = []) {
 }
 
 // --- Continuous Conversation & Speech Recognition ---
+// Listening stays on while Gideon is thinking AND while Gideon is speaking, so
+// follow-up messages are never lost and the user can interrupt Gideon by talking.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const END_CONVO_RE = /^(?:hey\s+gideon[,\s]+)?(?:stop\s+conversation|end\s+conversation|goodbye\s+gideon|bye\s+gideon|stop\s+listening|that'?s\s+all\s+gideon)[.!]*$/i;
 
 let rec = null;
 let listening = false;
+let recStarting = false;
 let conversationMode = false;
+let manualListen = false; // single mic tap outside conversation mode
 let restartTimer = null;
 let busy = false;
+let micBlocked = false;
+let restartFailures = 0;
+let spokenText = ''; // what Gideon is saying right now (echo filter)
+
+function wantsListening() {
+  return !micBlocked && (conversationMode || manualListen);
+}
 
 function stopRecognition() {
   if (restartTimer) {
     clearTimeout(restartTimer);
     restartTimer = null;
   }
-  if (rec && listening) {
-    try { rec.stop(); } catch {}
+  manualListen = false;
+  if (rec && (listening || recStarting)) {
+    try { rec.abort(); } catch { try { rec.stop(); } catch {} }
   }
   listening = false;
+  recStarting = false;
   mic.classList.remove('on');
 }
 
 function startRecognition() {
-  if (!rec || listening || busy || speaking) return;
+  if (!rec || listening || recStarting || !wantsListening()) return;
   try {
+    recStarting = true;
     rec.start();
-    listening = true;
-    mic.classList.add('on');
-    setVisualState('listening');
   } catch {
-    if (conversationMode) scheduleRestart(450);
+    recStarting = false;
+    // Usually "already started"; retry shortly if we still want to listen.
+    scheduleRestart(500);
   }
 }
 
-function scheduleRestart(delayMs = 350) {
-  if (!conversationMode || busy || speaking) return;
+function scheduleRestart(delayMs = 300) {
+  if (!wantsListening()) return;
   if (restartTimer) clearTimeout(restartTimer);
+  const backoff = Math.min(2500, delayMs + restartFailures * 250);
   restartTimer = setTimeout(() => {
     restartTimer = null;
-    if (conversationMode && !busy && !speaking && !listening) {
-      startRecognition();
-    }
-  }, delayMs);
+    if (wantsListening() && !listening && !recStarting) startRecognition();
+  }, backoff);
+}
+
+function normWords(s) {
+  return (s || '').toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// True when a transcript is (probably) Gideon hearing its own voice.
+function isEchoOfGideon(transcript) {
+  if (!speaking) return false;
+  const t = normWords(transcript);
+  const said = normWords(spokenText);
+  if (!t) return true;
+  if (said && said.includes(t)) return true;
+  const tw = t.split(' ');
+  if (said && tw.length >= 2) {
+    const sw = new Set(said.split(' '));
+    const hits = tw.filter((w) => sw.has(w)).length;
+    if (hits / tw.length >= 0.75) return true;
+  }
+  return false;
 }
 
 function updateConvoButton() {
@@ -426,13 +490,14 @@ async function startConversation() {
   clearAudioError();
   voiceToggle.checked = true;
   if (!SR) {
-    addMsg('Voice recognition is not available in this browser. Use Chrome on Android over HTTPS, or type below.', 'bot');
+    addMsg('Voice recognition is not available in this browser. Use Chrome or Edge over HTTPS, or type below.', 'bot');
     return;
   }
+  micBlocked = false;
   conversationMode = true;
   stageEl.classList.add('in-convo');
   updateConvoButton();
-  await speak('I am listening, Guy.', true);
+  await speak('I am listening' + nameComma() + '.', true);
   if (conversationMode) startRecognition();
 }
 
@@ -441,60 +506,82 @@ function endConversation(silent) {
   stageEl.classList.remove('in-convo');
   updateConvoButton();
   stopRecognition();
-  try { window.speechSynthesis.cancel(); } catch {}
-  stopLipSync();
-  speaking = false;
+  interruptSpeech();
   setVisualState('idle');
   if (!silent) {
-    addMsg('Conversation ended. Tap Start Conversation whenever you want to talk again, Guy.', 'bot');
+    addMsg('Conversation ended. Tap Start Conversation whenever you want to talk again' + nameComma() + '.', 'bot');
   }
+}
+
+function handleTranscript(transcript) {
+  const t = (transcript || '').trim();
+  if (!t) return;
+  if (isEchoOfGideon(t)) return;
+  if (END_CONVO_RE.test(t)) {
+    addMsg(t, 'user');
+    endConversation(false);
+    return;
+  }
+  if (!conversationMode) manualListen = false;
+  send(t);
 }
 
 if (SR) {
   rec = new SR();
   rec.lang = 'en-US';
-  rec.continuous = false;
-  rec.interimResults = false;
+  rec.continuous = true;
+  rec.interimResults = true;
+
+  rec.onstart = () => {
+    recStarting = false;
+    listening = true;
+    restartFailures = 0;
+    mic.classList.add('on');
+    if (!busy && !speaking) setVisualState('listening');
+  };
 
   rec.onresult = (e) => {
-    const transcript = (e.results[0] && e.results[0][0] && e.results[0][0].transcript || '').trim();
-    listening = false;
-    mic.classList.remove('on');
-    if (!transcript) {
-      if (conversationMode) scheduleRestart(350);
-      else setVisualState('idle');
-      return;
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const res = e.results[i];
+      const transcript = (res[0] && res[0].transcript || '').trim();
+      if (!res.isFinal) {
+        if (transcript && !speaking && !busy) statusLine.dataset.interim = transcript;
+        continue;
+      }
+      handleTranscript(transcript);
     }
-    if (END_CONVO_RE.test(transcript)) {
-      addMsg(transcript, 'user');
-      endConversation(false);
-      return;
-    }
-    send(transcript);
   };
 
   rec.onerror = (e) => {
-    listening = false;
-    mic.classList.remove('on');
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-      endConversation(true);
-      addMsg('Microphone permission was blocked. Allow microphone access in Chrome site settings to use voice.', 'bot');
+    recStarting = false;
+    const err = e && e.error;
+    if (err === 'not-allowed' || err === 'service-not-allowed') {
+      micBlocked = true;
+      listening = false;
+      mic.classList.remove('on');
+      if (conversationMode) endConversation(true);
+      addMsg('Microphone permission was blocked. Allow microphone access in your browser site settings to use voice.', 'bot');
       return;
     }
-    if (conversationMode && !busy && !speaking) {
-      scheduleRestart(600);
-    } else if (!busy && !speaking) {
-      setVisualState('idle');
+    if (err === 'aborted') return; // we stopped it on purpose, or it will fire onend
+    if (err !== 'no-speech') restartFailures++;
+    if (restartFailures > 12) {
+      restartFailures = 0;
+      scheduleRestart(3000);
+      return;
     }
+    scheduleRestart(err === 'no-speech' ? 200 : 600);
   };
 
   rec.onend = () => {
     listening = false;
-    mic.classList.remove('on');
-    if (conversationMode && !busy && !speaking) {
-      scheduleRestart(350);
-    } else if (!busy && !speaking) {
-      setVisualState('idle');
+    recStarting = false;
+    if (wantsListening()) {
+      mic.classList.add('on');
+      scheduleRestart(150);
+    } else {
+      mic.classList.remove('on');
+      if (!busy && !speaking) setVisualState('idle');
     }
   };
 }
@@ -506,12 +593,25 @@ convoBtn.onclick = () => {
 
 mic.onclick = () => {
   if (!SR) {
-    addMsg('Voice input requires Chrome on Android over HTTPS.', 'bot');
+    addMsg('Voice input needs Chrome or Edge over HTTPS.', 'bot');
     return;
   }
-  if (listening) stopRecognition();
-  else startRecognition();
+  unlockAudio();
+  if (conversationMode) return;
+  if (listening || manualListen) {
+    stopRecognition();
+    if (!busy && !speaking) setVisualState('idle');
+  } else {
+    micBlocked = false;
+    manualListen = true;
+    startRecognition();
+  }
 };
+
+// Watchdog: if listening should be on but the recognizer silently died, revive it.
+setInterval(() => {
+  if (wantsListening() && !listening && !recStarting && !restartTimer) startRecognition();
+}, 2500);
 
 // --- Timer ---
 let timerInterval = null;
@@ -547,7 +647,7 @@ function startTimer(seconds) {
       cancelTimer();
       playChime();
       if (navigator.vibrate) navigator.vibrate([250, 120, 250]);
-      const msg = 'Time is up, Guy! Your timer has finished.';
+      const msg = 'Time is up' + nameComma() + '! Your timer has finished.';
       addMsg(msg, 'bot');
       speak(msg);
     }
@@ -679,6 +779,7 @@ function populateSettings() {
     if (m.key === prefs.modelId) opt.selected = true;
     modelSelect.appendChild(opt);
   }
+  if (ownerNameInput) ownerNameInput.value = prefs.owner || '';
   customGreetingInput.value = prefs.customGreeting || '';
   customInstrInput.value = prefs.customInstructions || '';
   voiceRateInput.value = String(prefs.voiceRate || 1.0);
@@ -728,7 +829,7 @@ previewVoiceBtn.onclick = () => {
   const beforeRate = prefs.voiceRate;
   if (chosen) preferredVoice = chosen;
   prefs = { ...prefs, voiceRate: parseFloat(voiceRateInput.value) || 1.0 };
-  speak('Hello Guy! This is how I sound with ' + describeVoice(chosen) + '.', true).finally(() => {
+  speak(helloLine() + ' This is how I sound with ' + describeVoice(chosen) + '.', true).finally(() => {
     prefs = { ...prefs, voiceRate: beforeRate };
     preferredVoice = before;
     pickVoice();
@@ -745,13 +846,15 @@ saveSettingsBtn.onclick = () => {
     voiceName: selVoice ? selVoice.name : '',
     voiceLang: selVoice ? selVoice.lang : '',
     modelId: modelSelect.value,
+    owner: ownerNameInput ? ownerNameInput.value.trim().slice(0, 40) : (prefs.owner || ''),
+    namePromptDone: true,
     customGreeting: customGreetingInput.value.trim(),
     customInstructions: customInstrInput.value.trim(),
     voiceRate: parseFloat(voiceRateInput.value) || 1.0,
   });
   settingsModal.classList.add('hidden');
   pickVoice();
-  addMsg('Settings saved on your phone.' + (preferredVoice ? ' Voice: ' + describeVoice(preferredVoice) + '.' : ''), 'bot');
+  addMsg('Settings saved on this device.' + (preferredVoice ? ' Voice: ' + describeVoice(preferredVoice) + '.' : ''), 'bot');
   if (prevModel !== prefs.modelId && ai.isReady()) {
     aiBar.classList.remove('ready');
     loadAiBtn.classList.remove('hidden');
@@ -814,82 +917,310 @@ async function executeAction(action) {
   }
 }
 
-async function send(text) {
-  const clean = (text || '').trim();
-  if (!clean || busy) return;
+// --- Core Send Pipeline with message queue ---
+// Every typed or spoken message is shown immediately. If Gideon is busy, the
+// message waits in pendingQueue; when the current turn ends, all queued messages
+// are answered together, in order, so none is dropped.
+const pendingQueue = createMessageQueue();
+let turnActive = false;
+
+function setBotBubbleText(el, text) {
+  const who = el.querySelector('.who');
+  el.textContent = '';
+  if (who) el.appendChild(who);
+  el.appendChild(document.createTextNode(text));
+}
+
+function attachSources(el, sources) {
+  if (!sources || !sources.length) return;
+  const srcWrap = document.createElement('div');
+  srcWrap.className = 'sources';
+  for (const s of sources) {
+    const a = document.createElement('a');
+    a.className = 'source-link';
+    a.href = s.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = 'Source: ' + s.title;
+    srcWrap.appendChild(a);
+  }
+  el.appendChild(srcWrap);
+}
+
+// Speaks sentences one after another as they are queued (streaming speech).
+function createSentenceSpeaker(enabled) {
+  const items = [];
+  let running = false;
+  let closed = false;
+  let resolveDone;
+  const done = new Promise((r) => { resolveDone = r; });
+  const session = speechSession;
+  let lastErr = null;
+
+  async function pump() {
+    if (running) return;
+    running = true;
+    while (items.length) {
+      if (session !== speechSession) break;
+      const ch = items.shift();
+      if (!enabled) continue;
+      if (!speaking) {
+        speaking = true;
+        setVisualState('speaking');
+        startLipSync();
+      }
+      spokenText += ' ' + ch;
+      const err = await speakChunk(ch);
+      if (err) { lastErr = err; break; }
+    }
+    running = false;
+    if (session !== speechSession) { resolveDone(); return; }
+    if (closed && !items.length) {
+      if (speaking) {
+        stopLipSync();
+        speaking = false;
+      }
+      if (lastErr) showAudioError(lastErr);
+      resolveDone();
+    }
+  }
+
+  return {
+    add(sentence) {
+      if (!sentence || session !== speechSession) return;
+      items.push(...splitIntoChunks(sentence));
+      pump();
+    },
+    drop() {
+      items.length = 0;
+    },
+    async close() {
+      closed = true;
+      pump();
+      if (!enabled && !running) resolveDone();
+      await done;
+    },
+    get interrupted() {
+      return session !== speechSession;
+    },
+  };
+}
+
+async function handleLocally(msg) {
+  // Voice change requests (voice choice / speed), handled locally and honestly
+  const voiceReq = parseVoiceRequest(msg);
+  let voiceRes = null;
+  if (voiceReq) {
+    const voices = voiceReq.type === 'speed' ? allVoices() : await waitForVoices();
+    voiceRes = handleVoiceRequest(msg, { voices, current: preferredVoice || pickVoice(), prefs });
+  }
+  if (voiceRes && voiceRes.handled) {
+    if (voiceRes.changed) {
+      const patch = {};
+      if (voiceRes.voice) {
+        if (voiceReq.type === 'default') {
+          patch.voiceURI = ''; patch.voiceName = ''; patch.voiceLang = '';
+        } else {
+          patch.voiceURI = voiceId(voiceRes.voice); patch.voiceName = voiceRes.voice.name; patch.voiceLang = voiceRes.voice.lang;
+        }
+        preferredVoice = voiceRes.voice;
+      }
+      if (typeof voiceRes.rate === 'number') patch.voiceRate = voiceRes.rate;
+      prefs = savePrefs(patch);
+    }
+    return { handled: true, reply: voiceRes.reply, forceSpeak: true };
+  }
+  const skillRes = await tryPhoneSkill(msg, { history });
+  if (skillRes.handled) {
+    return { handled: true, reply: skillRes.reply, sources: skillRes.sources || [], action: skillRes.action || null };
+  }
+  return { handled: false };
+}
+
+async function answerBatch(batch) {
   busy = true;
-  stopRecognition();
-  addMsg(clean, 'user');
-  history.push({ role: 'user', content: clean });
-  saveHistory(history);
   setVisualState('thinking');
 
-  let replyText = '';
-  let sources = [];
-  let action = null;
-  let voiceChangedReply = false;
+  const parts = [];
+  const sources = [];
+  const actions = [];
+  let forceSpeak = false;
+  const needsAI = [];
+  const aiReplies = [];
+  let bubble = null;
+  let streamedSpeech = false;
+  const pendingFullSpeech = [];
 
   try {
-    // 0. Voice change requests (voice choice / speed), handled locally and honestly
-    const voiceReq = parseVoiceRequest(clean);
-    let voiceRes = null;
-    if (voiceReq) {
-      const voices = voiceReq.type === 'speed' ? allVoices() : await waitForVoices();
-      voiceRes = handleVoiceRequest(clean, { voices, current: preferredVoice || pickVoice(), prefs });
-    }
-    if (voiceRes && voiceRes.handled) {
-      if (voiceRes.changed) {
-        const patch = {};
-        if (voiceRes.voice) {
-          if (voiceReq.type === 'default') {
-            patch.voiceURI = ''; patch.voiceName = ''; patch.voiceLang = '';
-          } else {
-            patch.voiceURI = voiceId(voiceRes.voice); patch.voiceName = voiceRes.voice.name; patch.voiceLang = voiceRes.voice.lang;
-          }
-          preferredVoice = voiceRes.voice;
-        }
-        if (typeof voiceRes.rate === 'number') patch.voiceRate = voiceRes.rate;
-        prefs = savePrefs(patch);
+    const ordered = []; // { msg, local } in the order the user sent them
+    for (const msg of batch) {
+      const local = await handleLocally(msg);
+      ordered.push({ msg, local });
+      if (!local.handled) needsAI.push(msg);
+      else {
+        if (local.action) actions.push(local.action);
+        if (local.forceSpeak) forceSpeak = true;
       }
-      replyText = voiceRes.reply;
-      voiceChangedReply = true;
-    } else {
-    // 1. Check deterministic local phone skills first
-    const skillRes = await tryPhoneSkill(clean, { history });
-    if (skillRes.handled) {
-      replyText = skillRes.reply;
-      sources = skillRes.sources || [];
-      action = skillRes.action || null;
-    } else {
-      // 2. Ground factual/learning/correction/theory queries
-      const grounding = await groundQuery(clean, history.slice(0, -1));
-      sources = grounding.sources || [];
+    }
 
-      if (ai.isReady()) {
-        const groundingInst = buildGroundingInstruction(grounding);
-        const rawReply = await ai.generate(history, groundingInst, prefs);
-        replyText = enforceAccuracyGuard(rawReply, grounding);
-      } else {
-        replyText = buildFallbackGroundedReply(clean, grounding);
+    if (needsAI.length) {
+      // Answer each queued question with its own grounding so a verified fact for
+      // one message never hides another message. Replies are joined in order.
+      const pendingCount = pendingQueue.size;
+      const visibleHistory = pendingCount ? history.slice(0, history.length - pendingCount) : history.slice();
+      const batchStart = Math.max(0, visibleHistory.length - batch.length);
+      const baseHistory = visibleHistory.slice(0, batchStart);
+      const batchHistory = visibleHistory.slice(batchStart);
+      const contextHistory = [...baseHistory];
+      const replies = [];
+
+      for (let qi = 0; qi < needsAI.length; qi++) {
+        const queryText = needsAI[qi];
+        const grounding = await groundQuery(queryText, contextHistory);
+        sources.push(...(grounding.sources || []));
+
+        if (ai.isReady()) {
+          let groundingInst = buildGroundingInstruction(grounding);
+          if (needsAI.length > 1) {
+            groundingInst = (groundingInst ? groundingInst + '\n\n' : '') +
+              'The user sent several messages in a row. This is message ' + (qi + 1) + ' of ' + needsAI.length +
+              '. Answer this message; the others are answered separately.';
+          }
+          // Include the other queued user messages so the model sees the whole batch, then this question last.
+          const others = batchHistory.filter((m) => m.role === 'user' && m.content !== queryText);
+          const modelHistory = [...contextHistory, ...others.slice(0, 2), { role: 'user', content: queryText }];
+
+          if (!bubble) {
+            bubble = addMsg('', 'bot');
+            bubble.classList.add('streaming');
+            setBotBubbleText(bubble, '…');
+          }
+          const before = replies.join(' ');
+
+          // Hold speech until the end when the accuracy guard may rewrite the reply.
+          const holdSpeech = Boolean(grounding.verified || grounding.theory);
+          const canSpeak = (voiceToggle.checked || forceSpeak) && 'speechSynthesis' in window;
+          const speaker = createSentenceSpeaker(canSpeak && !holdSpeech);
+          const sentenceState = { spokenUpTo: 0 };
+          let latest = '';
+          let violated = false;
+          let spokeThis = false;
+          const forbidden = (grounding.verified && grounding.verified.forbiddenPatterns) || [];
+
+          const rawReply = await ai.generate(modelHistory, groundingInst, prefs, {
+            stream: true,
+            detailed: Boolean(grounding.learning || grounding.theory),
+            onChunk: (partial) => {
+              latest = partial;
+              setBotBubbleText(bubble, (before ? before + ' ' : '') + (partial || '…'));
+              chat.scrollTop = chat.scrollHeight;
+              if (holdSpeech || violated) return;
+              if (forbidden.some((re) => re.test(partial))) { violated = true; speaker.drop(); return; }
+              for (const snt of takeNewSentences(partial, sentenceState, false)) {
+                speaker.add(snt);
+                spokeThis = true;
+              }
+            },
+          });
+
+          const finalRaw = (rawReply || latest || '').trim();
+          const guarded = enforceAccuracyGuard(finalRaw, grounding);
+          replies.push(guarded || 'I am not sure about that.');
+
+          if (!holdSpeech && !violated && guarded === finalRaw && spokeThis) {
+            for (const snt of takeNewSentences(finalRaw, sentenceState, true)) speaker.add(snt);
+            streamedSpeech = true;
+          } else {
+            speaker.drop();
+            streamedSpeech = false;
+            pendingFullSpeech.push(guarded || '');
+          }
+          await speaker.close();
+          contextHistory.push({ role: 'user', content: queryText }, { role: 'assistant', content: guarded });
+        } else {
+          const r = buildFallbackGroundedReply(queryText, grounding);
+          replies.push(r);
+          contextHistory.push({ role: 'user', content: queryText }, { role: 'assistant', content: r });
+        }
       }
+      aiReplies.push(...replies);
     }
+    // Rebuild the reply in the order the messages were sent.
+    let aiIdx = 0;
+    for (const item of ordered) {
+      if (item.local.handled) {
+        parts.push(item.local.reply);
+        if (item.local.sources) sources.push(...item.local.sources);
+      } else if (aiIdx < aiReplies.length) {
+        parts.push(aiReplies[aiIdx++]);
+      }
     }
   } catch (err) {
-    replyText = 'I ran into an issue answering that, Guy—and I will not guess. Please try again.';
+    parts.push('I ran into an issue answering that' + nameComma() + '—and I will not guess. Please try again.');
   }
 
+  const replyText = parts.filter(Boolean).join(' ');
   history.push({ role: 'assistant', content: replyText });
   saveHistory(history);
-  addMsg(replyText, 'bot', sources);
-  await executeAction(action);
+
+  // Parts already spoken sentence-by-sentence while streaming are not repeated.
+  const localParts = parts.filter((p) => !bubble || true);
+  const spokenLive = Boolean(bubble && streamedSpeech && pendingFullSpeech.length === 0 && parts.length === 1);
+  if (bubble) {
+    bubble.classList.remove('streaming');
+    setBotBubbleText(bubble, replyText);
+    attachSources(bubble, sources);
+    chat.scrollTop = chat.scrollHeight;
+  } else {
+    addMsg(replyText, 'bot', sources);
+  }
+  for (const a of actions) await executeAction(a);
   busy = false;
 
-  await speak(replyText, voiceChangedReply);
-  if (conversationMode) {
-    scheduleRestart(350);
-  } else {
-    setVisualState('idle');
+  // If the reply was already spoken sentence-by-sentence while streaming, don't repeat it.
+  if (!spokenLive) {
+    const toSpeak = bubble && streamedSpeech && pendingFullSpeech.length ? pendingFullSpeech.join(' ') : replyText;
+    await speak(toSpeak, forceSpeak);
   }
+}
+
+async function drainTurns(firstBatch) {
+  turnActive = true;
+  try {
+    let batch = firstBatch;
+    while (batch && batch.length) {
+      for (const el of chat.querySelectorAll('.msg.user.queued')) el.classList.remove('queued');
+      await answerBatch(batch);
+      batch = pendingQueue.takeAll();
+    }
+  } finally {
+    turnActive = false;
+    busy = false;
+    if (conversationMode) {
+      if (!listening) scheduleRestart(200);
+      if (!speaking) setVisualState(listening ? 'listening' : 'idle');
+    } else if (!speaking) {
+      setVisualState(listening ? 'listening' : 'idle');
+    }
+  }
+}
+
+function send(text) {
+  const clean = (text || '').trim();
+  if (!clean) return;
+  const el = addMsg(clean, 'user');
+  history.push({ role: 'user', content: clean });
+  saveHistory(history);
+
+  if (turnActive) {
+    pendingQueue.push(clean);
+    el.classList.add('queued');
+    // A new message while Gideon is talking interrupts the speech so the
+    // queued messages are answered right away.
+    if (speaking) interruptSpeech();
+    return;
+  }
+  drainTurns([clean]);
 }
 
 form.onsubmit = (e) => {
@@ -906,6 +1237,8 @@ document.querySelectorAll('#chips button').forEach((btn) => {
 });
 
 resetBtn.onclick = () => {
+  pendingQueue.clear();
+  interruptSpeech();
   clearHistory();
   history = [];
   chat.innerHTML = '';
@@ -917,8 +1250,60 @@ function getGreeting() {
   const h = new Date().getHours();
   const part = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   return (
-    part + ', ' + (prefs.owner || 'Guy') + '! Gideon here on your phone—ready to chat, explore theories, help you learn with verified sources, or brainstorm inventions. Tap "Load On-Device AI" above for full offline conversation!'
+    part + (ownerLabel() ? ', ' + ownerLabel() : '') + '! Gideon here—ready to chat, explore theories, help you learn with verified sources, or brainstorm inventions. Tap "Load On-Device AI" above for full offline conversation!'
   );
+}
+
+
+// --- Share Gideon ---
+const SHARE_URL = 'https://guyd15.github.io/gideon-phone/';
+async function shareGideon() {
+  const data = {
+    title: 'Gideon',
+    text: 'Meet Gideon, a talking corgi AI companion that runs in your browser on computers and phones.',
+    url: SHARE_URL,
+  };
+  if (navigator.share) {
+    try {
+      await navigator.share(data);
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(SHARE_URL);
+    addMsg('Link copied! Send it to anyone: ' + SHARE_URL, 'bot');
+  } catch {
+    window.prompt('Copy this link to share Gideon:', SHARE_URL);
+  }
+}
+if (shareBtn) shareBtn.onclick = shareGideon;
+if (shareSettingsBtn) shareSettingsBtn.onclick = shareGideon;
+
+// --- First-visit name hint (non-blocking) ---
+function hideNameHint(done) {
+  if (nameHint) nameHint.classList.add('hidden');
+  if (done) prefs = savePrefs({ namePromptDone: true });
+}
+function maybeShowNameHint() {
+  if (!nameHint) return;
+  if (prefs.namePromptDone || ownerLabel()) return;
+  nameHint.classList.remove('hidden');
+}
+if (nameHintSave) {
+  nameHintSave.onclick = () => {
+    const n = (nameHintInput.value || '').trim().slice(0, 40);
+    prefs = savePrefs({ owner: n, namePromptDone: true });
+    nameHint.classList.add('hidden');
+    if (n) addMsg('Nice to meet you, ' + n + '! You can change your name anytime in Settings.', 'bot');
+  };
+}
+if (nameHintSkip) nameHintSkip.onclick = () => hideNameHint(true);
+if (nameHintInput) {
+  nameHintInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); nameHintSave.click(); }
+  });
 }
 
 // --- Boot ---
@@ -931,8 +1316,10 @@ function getGreeting() {
     addMsg(getGreeting(), 'bot');
   }
 
+  maybeShowNameHint();
+
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
   }
 
   const chosen = MODEL_CATALOG.find((m) => m.key === prefs.modelId) || MODEL_CATALOG[0];

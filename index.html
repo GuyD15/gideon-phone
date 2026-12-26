@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Gideon — Phone Companion</title>
+<title>Gideon — AI Companion for Computers &amp; Phones</title>
 <meta name="theme-color" content="#070b16">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,10 +18,11 @@
     <div class="orb" id="orb"></div>
     <div>
       <h1>GIDEON</h1>
-      <div class="sub" id="statusLine">Standalone Phone Mode</div>
+      <div class="sub" id="statusLine">For computers &amp; phones</div>
     </div>
   </div>
   <div class="header-actions">
+    <button type="button" id="shareBtn" class="ghost-btn share-btn" title="Share Gideon with someone">Share</button>
     <button type="button" id="savedBtn" class="ghost-btn" title="Saved Notes &amp; Invention Plans">Saved</button>
     <button type="button" id="settingsBtn" class="ghost-btn" title="AI Model &amp; Preferences">Settings</button>
     <button type="button" id="resetBtn" class="ghost-btn" title="Start a fresh conversation">New</button>
@@ -49,6 +50,14 @@
   <button type="button" id="cancelTimerBtn" class="ghost-btn">Cancel</button>
 </div>
 
+<div class="name-hint hidden" id="nameHint" role="region" aria-label="Your name">
+  <span>Welcome! What should Gideon call you? (optional)</span>
+  <input type="text" id="nameHintInput" maxlength="40" placeholder="Your name" autocomplete="given-name">
+  <button type="button" id="nameHintSave" class="btn-yes">Save</button>
+  <button type="button" id="nameHintSkip" class="ghost-btn">Skip</button>
+</div>
+
+<div class="app-body">
 <section class="stage" id="stage" aria-label="Gideon Corgi Companion">
   <div class="corgi-wrap" id="corgiWrap" data-state="idle">
     <div class="corgi-halo"></div>
@@ -142,10 +151,11 @@
       </button>
       <button type="button" id="testVoiceBtn" class="ghost-btn" title="Test Gideon's spoken voice">🔊 Test</button>
     </div>
-    <div class="stage-hint" id="stageHint">Tap Start Conversation to talk face-to-face · Say "goodbye Gideon" to stop</div>
+    <div class="stage-hint" id="stageHint">Tap Start Conversation to talk face-to-face · Send several messages anytime · Say "goodbye Gideon" to stop</div>
   </div>
 </section>
 
+<div class="chat-col">
 <main id="chat" aria-live="polite"></main>
 
 <section class="chips" id="chips">
@@ -164,12 +174,14 @@
   <input id="text" placeholder="Ask Gideon, learn something, or brainstorm an invention…" enterkeyhint="send">
   <button type="submit" id="send" aria-label="Send">➤</button>
 </form>
+</div>
+</div>
 
 <!-- Saved Notes & Invention Plans Drawer -->
 <div class="modal hidden" id="savedModal" role="dialog" aria-label="Saved Notes and Plans">
   <div class="modal-card">
     <div class="modal-head">
-      <h2>Saved on Phone</h2>
+      <h2>Saved Notes &amp; Plans</h2>
       <button type="button" class="ghost-btn" id="closeSavedBtn">Close</button>
     </div>
     <div class="tab-row">
@@ -184,15 +196,20 @@
 <div class="modal hidden" id="settingsModal" role="dialog" aria-label="Gideon Settings">
   <div class="modal-card">
     <div class="modal-head">
-      <h2>Gideon Phone Settings</h2>
+      <h2>Gideon Settings</h2>
       <button type="button" class="ghost-btn" id="closeSettingsBtn">Close</button>
     </div>
     <div class="modal-body settings-form">
       <label>
+        <span>Your Name (optional)</span>
+        <input type="text" id="ownerNameInput" maxlength="40" placeholder="What should Gideon call you?" autocomplete="given-name">
+      </label>
+      <p class="small-note">Saved only in this browser. Leave blank and Gideon will greet you without a name.</p>
+      <label>
         <span>On-Device AI Model (WebGPU)</span>
         <select id="modelSelect"></select>
       </label>
-      <p class="small-note">Models download once into your phone's browser cache and work offline afterward. No account or API key needed.</p>
+      <p class="small-note">Models download once into your browser's cache and work offline afterward. No account or API key needed.</p>
       <label>
         <span>Custom Greeting (optional)</span>
         <input type="text" id="customGreetingInput" placeholder="Leave blank for default greeting">
@@ -213,6 +230,9 @@
         <span>Voice Speed: <strong id="voiceRateVal">1.0x</strong></span>
         <input type="range" id="voiceRateInput" min="0.6" max="1.6" step="0.05" value="1.0">
       </label>
+      <div class="settings-actions">
+        <button type="button" id="shareSettingsBtn" class="ghost-btn">Share Gideon</button>
+      </div>
       <div class="settings-actions">
         <button type="button" id="saveSettingsBtn" class="btn-yes">Save Settings</button>
         <button type="button" id="resetSettingsBtn" class="btn-no">Reset Defaults</button>

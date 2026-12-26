@@ -37,22 +37,27 @@ export const MODEL_CATALOG = [
   },
 ];
 
+export const HISTORY_LIMIT = 6;
+export const MAX_REPLY_TOKENS = 180;
+
 export function buildSystemPrompt(prefs = {}) {
-  const owner = prefs.owner || 'Guy';
+  const owner = prefs && typeof prefs.owner === 'string' ? prefs.owner.trim() : '';
+  const who = owner || 'the user';
   let prompt =
-    'You are Gideon, a warm, witty, friendly Jarvis-style AI companion named after ' + owner + '\'s dog, running directly on ' + owner + '\'s phone. ' +
+    'You are Gideon, a warm, witty, friendly Jarvis-style AI companion' + (owner ? ' talking with ' + owner : '') + ', running directly in the browser on a phone or computer. ' +
     'Speak naturally in plain conversational English without markdown asterisks, bullet lists, or code fences unless asked, because your replies are read aloud. ' +
-    'Keep replies concise (usually 2 to 4 sentences) unless he asks for a deeper explanation. ' +
+    'Keep replies concise (usually 2 to 4 sentences) unless asked for a deeper explanation. ' +
+    'If the user sent several messages in a row, read and answer every one of them. ' +
     'ACCURACY RULES (STRICT): ' +
     '1. Never guess or make up facts, numbers, dates, quotes, citations, or explanations. If you are not sure, say clearly "I am not sure about that." ' +
     '2. When a VERIFIED FACT or VERIFIED WIKIPEDIA REFERENCE is provided below, stick faithfully to it and never contradict it. ' +
     '3. Clearly distinguish established facts from theories, speculation, or opinions. ' +
-    '4. If ' + owner + ' points out a mistake, thank him, check the verified info, and correct yourself honestly. ' +
-    '5. When helping him learn something, explain clearly in plain steps and end with one short check-your-understanding question. ' +
+    '4. If ' + who + ' points out a mistake, thank them, check the verified info, and correct yourself honestly. ' +
+    '5. When helping them learn something, explain clearly in plain steps and end with one short check-your-understanding question. ' +
     '6. When brainstorming inventions, suggest concrete improvements, point out practical challenges, remember earlier turns, and ask one sharp follow-up question.';
 
   if (prefs.customInstructions && prefs.customInstructions.trim()) {
-    prompt += ' Additional preferences from ' + owner + ': ' + prefs.customInstructions.trim();
+    prompt += ' Additional preferences from ' + who + ': ' + prefs.customInstructions.trim();
   }
   return prompt;
 }
@@ -137,26 +142,61 @@ export class GideonLocalAI {
     return Boolean(this.engine && this.loadedModelId);
   }
 
-  async generate(messages, groundingInstruction, prefs) {
+  // Generates a reply. Pass { stream: true, onChunk(partialText) } to receive the
+  // reply live as it is generated. History is kept compact and replies short so
+  // on-device inference starts answering quickly.
+  async generate(messages, groundingInstruction, prefs, options = {}) {
     if (!this.engine) {
       throw new Error('On-device AI model is not loaded yet.');
     }
     const sys = buildSystemPrompt(prefs);
     const fullSystem = groundingInstruction ? (sys + '\n\n' + groundingInstruction) : sys;
+    const historyLimit = options.historyLimit || HISTORY_LIMIT;
     const chatMessages = [
       { role: 'system', content: fullSystem },
-      ...messages.slice(-10).map((m) => ({
+      ...(messages || []).slice(-historyLimit).map((m) => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: m.content,
       })),
     ];
+    const maxTokens = options.maxTokens || (options.detailed ? 260 : MAX_REPLY_TOKENS);
+    const onChunk = typeof options.onChunk === 'function' ? options.onChunk : null;
+    const wantStream = Boolean(options.stream && onChunk);
+
+    if (wantStream) {
+      try {
+        const chunks = await this.engine.chat.completions.create({
+          messages: chatMessages,
+          temperature: 0.35,
+          max_tokens: maxTokens,
+          stream: true,
+        });
+        let full = '';
+        for await (const chunk of chunks) {
+          if (options.shouldStop && options.shouldStop()) {
+            try { if (typeof this.engine.interruptGenerate === 'function') await this.engine.interruptGenerate(); } catch {}
+            break;
+          }
+          const choice = chunk && chunk.choices && chunk.choices[0];
+          const delta = choice && choice.delta && typeof choice.delta.content === 'string' ? choice.delta.content : '';
+          if (!delta) continue;
+          full += delta;
+          try { onChunk(full); } catch {}
+        }
+        if (full.trim()) return full.trim();
+      } catch (e) {
+        // Fall back to a normal (non-streaming) request below.
+      }
+    }
 
     const reply = await this.engine.chat.completions.create({
       messages: chatMessages,
       temperature: 0.35,
-      max_tokens: 280,
+      max_tokens: maxTokens,
     });
     const content = reply && reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
-    return (content || '').trim();
+    const text = (content || '').trim();
+    if (onChunk && text) { try { onChunk(text); } catch {} }
+    return text;
   }
 }

@@ -8,7 +8,8 @@ const KEYS = {
 };
 
 export const DEFAULT_PREFS = {
-  owner: 'Guy',
+  owner: '',
+  namePromptDone: false,
   customGreeting: '',
   customInstructions: '',
   voiceRate: 1.0,
@@ -19,6 +20,12 @@ export const DEFAULT_PREFS = {
   modelId: 'Llama-3.2-1B-Instruct',
   learningCheckPrompt: true,
 };
+
+// The user's chosen name, or '' when they have not entered one.
+export function ownerName(prefs) {
+  const o = prefs && typeof prefs.owner === 'string' ? prefs.owner.trim() : '';
+  return o.slice(0, 40);
+}
 
 function getStore(storage) {
   if (storage) return storage;
@@ -121,7 +128,7 @@ export function formatPlanMarkdown(plan) {
   if (plan.transcript && plan.transcript.length) {
     lines.push('## Brainstorm Excerpt');
     for (const m of plan.transcript) {
-      const who = m.role === 'user' ? 'Guy' : 'Gideon';
+      const who = m.role === 'user' ? 'You' : 'Gideon';
       lines.push('- **' + who + ':** ' + m.content);
     }
     lines.push('');
@@ -158,7 +165,7 @@ export function tryEvalMath(text) {
   else if (op === '-' || op === 'minus') result = a - b;
   else if (op === '*' || op === 'x' || op === '×' || op === 'times' || op === 'multiplied by') result = a * b;
   else if (op === '/' || op === '÷' || op === 'divided by') {
-    if (b === 0) return 'You cannot divide by zero, Guy.';
+    if (b === 0) return 'You cannot divide by zero.';
     result = a / b;
   } else return null;
   return a + ' ' + op + ' ' + b + ' equals ' + Number(result.toFixed(6)) + '.';
@@ -254,7 +261,7 @@ export async function tryPhoneSkill(text, ctx = {}) {
     const now = new Date();
     return {
       handled: true,
-      reply: 'It is ' + now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ', Guy.',
+      reply: 'It is ' + now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.',
     };
   }
   if (/^(?:what(?:'s|\s+is)\s+(?:the\s+)?date|what\s+day\s+is\s+it|today'?s\s+date)\??$/i.test(t)) {
@@ -272,7 +279,7 @@ export async function tryPhoneSkill(text, ctx = {}) {
   if (timerSecs) {
     return {
       handled: true,
-      reply: 'Timer set for ' + formatDuration(timerSecs) + ', Guy. Keep this tab open so I can chime and tell you when time is up.',
+      reply: 'Timer set for ' + formatDuration(timerSecs) + '. Keep this tab open so I can chime and tell you when time is up.',
       action: { type: 'start_timer', seconds: timerSecs },
     };
   }
@@ -351,7 +358,7 @@ export async function tryPhoneSkill(text, ctx = {}) {
     if (QUICK_SITES[targetLow]) {
       return {
         handled: true,
-        reply: 'Opening ' + target + ' in a new tab, Guy.',
+        reply: 'Opening ' + target + ' in a new tab.',
         action: { type: 'open_url', url: QUICK_SITES[targetLow] },
       };
     }

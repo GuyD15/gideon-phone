@@ -253,3 +253,66 @@ form .mic.on{background:var(--coral);color:#fff}
 .settings-actions{display:flex;gap:8px;margin-top:6px}
 .btn-yes{background:var(--green);color:#04150c;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
 .btn-no{background:#2a3556;color:var(--text);border:1px solid #445685;border-radius:8px;padding:8px 14px;cursor:pointer}
+
+/* Queued messages (sent while Gideon was busy) */
+.msg.user.queued{opacity:.82;border:1px dashed #6f8fd6}
+.msg.bot.streaming::after{content:'▍';color:var(--accent);animation:pulse 1s infinite}
+
+/* First-visit name hint */
+.name-hint{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  max-width:900px;width:calc(100% - 20px);margin:6px auto 0;
+  padding:8px 12px;border-radius:10px;
+  background:#132044;border:1px solid var(--accent);font-size:.84rem;
+}
+.name-hint input{
+  flex:1;min-width:120px;background:#081024;color:var(--text);
+  border:1px solid #243a6b;border-radius:999px;padding:7px 12px;font-size:.9rem;
+}
+.share-btn{border-color:var(--accent);color:var(--accent)}
+
+.app-body{display:flex;flex-direction:column;flex:1;min-height:0;width:100%}
+.chat-col{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
+
+/* Phones: compact stacked layout */
+@media (max-width: 899px){
+  .stage{padding:6px 12px 8px;gap:6px}
+  .corgi-wrap{width:190px;height:162px}
+  .corgi-svg{width:184px;height:158px}
+  .header-actions .ghost-btn{padding:5px 8px}
+}
+@media (max-width: 420px){
+  .corgi-wrap{width:160px;height:136px}
+  .corgi-svg{width:156px;height:132px}
+  .stage-hint{font-size:.66rem}
+}
+
+/* Computers: large corgi + Start Conversation on the left, chat on the right */
+@media (min-width: 900px){
+  .ai-bar,.audio-error,.timer-banner,.name-hint{max-width:1280px}
+  .app-body{
+    flex-direction:row;
+    max-width:1280px;margin:0 auto;
+    gap:0;
+  }
+  .stage{
+    width:42%;max-width:520px;flex:none;
+    margin:0;padding:24px 20px;
+    justify-content:center;
+    border-bottom:0;border-right:1px solid rgba(36,58,107,.55);
+  }
+  .corgi-wrap{width:380px;height:324px;max-width:100%}
+  .corgi-svg{width:370px;height:316px;max-width:100%}
+  .stage-controls{margin-top:10px}
+  .convo-btn{font-size:1.08rem;padding:13px 26px}
+  .chat-col{flex:1;padding:6px 8px 0}
+  main,.chips,form{max-width:none}
+  main{min-height:0}
+  .msg{max-width:78%;font-size:.98rem}
+  .modal{align-items:center}
+  .modal-card{border-radius:18px;max-height:88dvh}
+}
+@media (min-width: 900px) and (max-height: 700px){
+  .corgi-wrap{width:300px;height:256px}
+  .corgi-svg{width:292px;height:250px}
+}
