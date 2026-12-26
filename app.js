@@ -1,11 +1,12 @@
-// Gideon Phone Standalone App
-import { GideonLocalAI, MODEL_CATALOG, detectWebGPU } from './ai.js';
+// Gideon Standalone App (computers & phones)
+const BUILD_TAG = 'v4';
+import { GideonLocalAI, MODEL_CATALOG, detectWebGPU } from './ai.js?v=4';
 import {
   groundQuery,
   buildGroundingInstruction,
   enforceAccuracyGuard,
   buildFallbackGroundedReply,
-} from './knowledge.js';
+} from './knowledge.js?v=4';
 import {
   getPrefs,
   savePrefs,
@@ -20,7 +21,7 @@ import {
   clearHistory,
   tryPhoneSkill,
   formatDuration,
-} from './skills.js';
+} from './skills.js?v=4';
 import {
   handleVoiceRequest,
   parseVoiceRequest,
@@ -29,12 +30,13 @@ import {
   describeVoice,
   sortVoices,
   voiceId,
-} from './voices.js';
-import { createMessageQueue, combineQueuedMessages, takeNewSentences } from './queue.js';
+} from './voices.js?v=4';
+import { createMessageQueue, combineQueuedMessages, takeNewSentences } from './queue.js?v=4';
 
 const chat = document.getElementById('chat');
 const form = document.getElementById('composer');
 const input = document.getElementById('text');
+const sendBtn = document.getElementById('send');
 const mic = document.getElementById('mic');
 const orb = document.getElementById('orb');
 const statusLine = document.getElementById('statusLine');
@@ -113,6 +115,13 @@ function nameComma() {
 
 const ai = new GideonLocalAI();
 let prefs = getPrefs();
+// v4: phones that still have the old default model (Llama 3.2 1B) and never picked
+// a model themselves are moved to the faster Qwen 2.5 0.5B default.
+if (!prefs.speedDefaultV4) {
+  const patch = { speedDefaultV4: true };
+  if (!prefs.modelChosenByUser && prefs.modelId === 'Llama-3.2-1B-Instruct') patch.modelId = 'Qwen2.5-0.5B-Instruct';
+  prefs = savePrefs(patch);
+}
 let history = loadHistory();
 let activeSavedTab = 'plans';
 
@@ -846,6 +855,7 @@ saveSettingsBtn.onclick = () => {
     voiceName: selVoice ? selVoice.name : '',
     voiceLang: selVoice ? selVoice.lang : '',
     modelId: modelSelect.value,
+    modelChosenByUser: modelSelect.value !== prefs.modelId ? true : Boolean(prefs.modelChosenByUser),
     owner: ownerNameInput ? ownerNameInput.value.trim().slice(0, 40) : (prefs.owner || ''),
     namePromptDone: true,
     customGreeting: customGreetingInput.value.trim(),
@@ -1041,6 +1051,10 @@ async function answerBatch(batch) {
   busy = true;
   setVisualState('thinking');
 
+  // Show an immediate "thinking" bubble so the user sees a response right away.
+  let indicator = addMsg('…', 'bot');
+  indicator.classList.add('streaming', 'thinking-indicator');
+
   const parts = [];
   const sources = [];
   const actions = [];
@@ -1091,9 +1105,8 @@ async function answerBatch(batch) {
           const modelHistory = [...contextHistory, ...others.slice(0, 2), { role: 'user', content: queryText }];
 
           if (!bubble) {
-            bubble = addMsg('', 'bot');
-            bubble.classList.add('streaming');
-            setBotBubbleText(bubble, '…');
+            bubble = indicator;
+            indicator = null;
           }
           const before = replies.join(' ');
 
@@ -1166,8 +1179,13 @@ async function answerBatch(batch) {
   // Parts already spoken sentence-by-sentence while streaming are not repeated.
   const localParts = parts.filter((p) => !bubble || true);
   const spokenLive = Boolean(bubble && streamedSpeech && pendingFullSpeech.length === 0 && parts.length === 1);
+  if (!bubble && indicator) {
+    bubble = indicator;
+    indicator = null;
+  }
+  if (indicator) indicator.remove();
   if (bubble) {
-    bubble.classList.remove('streaming');
+    bubble.classList.remove('streaming', 'thinking-indicator');
     setBotBubbleText(bubble, replyText);
     attachSources(bubble, sources);
     chat.scrollTop = chat.scrollHeight;
@@ -1208,7 +1226,11 @@ async function drainTurns(firstBatch) {
 function send(text) {
   const clean = (text || '').trim();
   if (!clean) return;
+  // The composer is never disabled, even while Gideon is busy.
+  input.disabled = false;
+  if (sendBtn) sendBtn.disabled = false;
   const el = addMsg(clean, 'user');
+  chat.scrollTop = chat.scrollHeight;
   history.push({ role: 'user', content: clean });
   saveHistory(history);
 
@@ -1223,14 +1245,27 @@ function send(text) {
   drainTurns([clean]);
 }
 
-form.onsubmit = (e) => {
-  e.preventDefault();
+function submitComposer() {
   unlockAudio();
   const val = input.value.trim();
   if (!val) return;
   input.value = '';
   send(val);
+}
+
+form.onsubmit = (e) => {
+  e.preventDefault();
+  submitComposer();
 };
+
+// Belt and braces for mobile keyboards: handle Enter directly. preventDefault
+// stops the implicit form submit, so a message is never sent twice.
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+    e.preventDefault();
+    submitComposer();
+  }
+});
 
 document.querySelectorAll('#chips button').forEach((btn) => {
   btn.onclick = () => send(btn.getAttribute('data-cmd'));
@@ -1319,7 +1354,27 @@ if (nameHintInput) {
   maybeShowNameHint();
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadedForUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // A new version took over: reload once so this page runs the new code.
+      if (!hadController || reloadedForUpdate) return;
+      reloadedForUpdate = true;
+      try {
+        if (sessionStorage.getItem('gideon_sw_reload') === BUILD_TAG) return;
+        sessionStorage.setItem('gideon_sw_reload', BUILD_TAG);
+      } catch {}
+      window.location.reload();
+    });
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      })
+      .catch(() => {});
   }
 
   const chosen = MODEL_CATALOG.find((m) => m.key === prefs.modelId) || MODEL_CATALOG[0];

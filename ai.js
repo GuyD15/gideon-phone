@@ -4,8 +4,16 @@
 
 export const MODEL_CATALOG = [
   {
+    key: 'Qwen2.5-0.5B-Instruct',
+    label: 'Qwen 2.5 0.5B (Fastest on phones — Recommended)',
+    downloadSize: '~350 MB',
+    vramMb: 945,
+    f16Id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+    f32Id: 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC',
+  },
+  {
     key: 'Llama-3.2-1B-Instruct',
-    label: 'Llama 3.2 1B (Fast & Light — Recommended)',
+    label: 'Llama 3.2 1B (Fast & Light)',
     downloadSize: '~700 MB',
     vramMb: 879,
     f16Id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
@@ -37,27 +45,20 @@ export const MODEL_CATALOG = [
   },
 ];
 
-export const HISTORY_LIMIT = 6;
-export const MAX_REPLY_TOKENS = 180;
+export const HISTORY_LIMIT = 4;
+export const MAX_REPLY_TOKENS = 160;
 
 export function buildSystemPrompt(prefs = {}) {
   const owner = prefs && typeof prefs.owner === 'string' ? prefs.owner.trim() : '';
-  const who = owner || 'the user';
+  // Kept short on purpose: a long system prompt makes phone prefill slow.
   let prompt =
-    'You are Gideon, a warm, witty, friendly Jarvis-style AI companion' + (owner ? ' talking with ' + owner : '') + ', running directly in the browser on a phone or computer. ' +
-    'Speak naturally in plain conversational English without markdown asterisks, bullet lists, or code fences unless asked, because your replies are read aloud. ' +
-    'Keep replies concise (usually 2 to 4 sentences) unless asked for a deeper explanation. ' +
-    'If the user sent several messages in a row, read and answer every one of them. ' +
-    'ACCURACY RULES (STRICT): ' +
-    '1. Never guess or make up facts, numbers, dates, quotes, citations, or explanations. If you are not sure, say clearly "I am not sure about that." ' +
-    '2. When a VERIFIED FACT or VERIFIED WIKIPEDIA REFERENCE is provided below, stick faithfully to it and never contradict it. ' +
-    '3. Clearly distinguish established facts from theories, speculation, or opinions. ' +
-    '4. If ' + who + ' points out a mistake, thank them, check the verified info, and correct yourself honestly. ' +
-    '5. When helping them learn something, explain clearly in plain steps and end with one short check-your-understanding question. ' +
-    '6. When brainstorming inventions, suggest concrete improvements, point out practical challenges, remember earlier turns, and ask one sharp follow-up question.';
-
+    'You are Gideon, a warm, friendly corgi AI companion' + (owner ? ' talking with ' + owner : '') + '. ' +
+    'Answer in plain spoken English, usually 1 to 3 short sentences, no markdown. ' +
+    'Never guess facts; if unsure say "I am not sure about that." ' +
+    'Accuracy rules: follow any VERIFIED FACT or WIKIPEDIA REFERENCE exactly. Separate facts from theory. ' +
+    'If corrected, admit it and fix it. For learning, end with one short check question.';
   if (prefs.customInstructions && prefs.customInstructions.trim()) {
-    prompt += ' Additional preferences from ' + who + ': ' + prefs.customInstructions.trim();
+    prompt += ' User preferences: ' + prefs.customInstructions.trim().slice(0, 300);
   }
   return prompt;
 }
@@ -159,7 +160,7 @@ export class GideonLocalAI {
         content: m.content,
       })),
     ];
-    const maxTokens = options.maxTokens || (options.detailed ? 260 : MAX_REPLY_TOKENS);
+    const maxTokens = options.maxTokens || (options.detailed ? 220 : MAX_REPLY_TOKENS);
     const onChunk = typeof options.onChunk === 'function' ? options.onChunk : null;
     const wantStream = Boolean(options.stream && onChunk);
 

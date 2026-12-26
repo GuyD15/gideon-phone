@@ -316,3 +316,6 @@ form .mic.on{background:var(--coral);color:#fff}
   .corgi-wrap{width:300px;height:256px}
   .corgi-svg{width:292px;height:250px}
 }
+
+.build-tag{margin:0;padding:0 12px 4px;text-align:right;font-size:.62rem;color:#4d628c}
+.thinking-indicator{color:var(--muted);letter-spacing:.2em}

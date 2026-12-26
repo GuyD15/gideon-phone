@@ -17,7 +17,8 @@ export const DEFAULT_PREFS = {
   voiceName: '',
   voiceLang: '',
   voicePitch: 1.0,
-  modelId: 'Llama-3.2-1B-Instruct',
+  modelId: 'Qwen2.5-0.5B-Instruct',
+  speedDefaultV4: false,
   learningCheckPrompt: true,
 };
 

@@ -1,18 +1,26 @@
 // Gideon PWA Service Worker (computers & phones)
 // Network-first with cache: 'no-store' so returning users get updates immediately;
 // falls back to the cached app shell only when offline.
-const CACHE_NAME = 'gideon-phone-v3';
+const CACHE_NAME = 'gideon-phone-v4';
 const APP_SHELL = [
   './',
   './index.html',
   './style.css',
+  './style.css?v=4',
   './app.js',
+  './app.js?v=4',
   './ai.js',
+  './ai.js?v=4',
   './voices.js',
+  './voices.js?v=4',
   './knowledge.js',
+  './knowledge.js?v=4',
   './skills.js',
+  './skills.js?v=4',
   './queue.js',
+  './queue.js?v=4',
   './manifest.webmanifest',
+  './manifest.webmanifest?v=4',
   './icon.svg',
   './icon-192.png',
   './icon-512.png',

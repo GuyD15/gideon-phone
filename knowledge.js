@@ -143,8 +143,13 @@ export function isLearningQuestion(text) {
 
 export function isFactualQuestion(text) {
   const t = (text || '').trim();
-  return FACTUAL_RE.test(t) || t.endsWith('?');
+  // Only questions that actually ask for facts/reference info trigger a lookup.
+  // A bare "?" (e.g. "do you like pizza?") is treated as conversation.
+  return FACTUAL_RE.test(t) || REFERENCE_RE.test(t);
 }
+
+export const REFERENCE_RE =
+  /(?:capital|population|invent(?:ed|or)|discover(?:ed)?|born|died|founded|located|currency|president|history\s+of|meaning\s+of|definition\s+of|how\s+(?:many|much|far|old|tall|long|big)|what\s+(?:year|country|city)|who\s+(?:wrote|made|built|painted)|wikipedia)/i;
 
 export function matchVerifiedFact(text, recentMessages = []) {
   const t = (text || '').trim();
@@ -237,7 +242,7 @@ function decodeEntities(str) {
 
 // Slow Wikipedia lookups must never stall a reply: the whole lookup (search +
 // extract) gets one shared time budget, then it is aborted.
-export const WIKI_TIMEOUT_MS = 2800;
+export const WIKI_TIMEOUT_MS = 1500;
 
 async function fetchWithBudget(fetchImpl, url, options, deadline) {
   const remaining = deadline - Date.now();
@@ -274,40 +279,27 @@ export async function lookupWikipedia(query, fetchImpl = globalThis.fetch, optio
     ? { Accept: 'application/json', 'User-Agent': 'GideonPhone/1.0 (standalone learning assistant)' }
     : {};
   try {
-    const searchUrl =
-      'https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&origin=*&srsearch=' +
+    // One round trip: search + intro extract together (was two sequential requests).
+    const url =
+      'https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&gsrsearch=' +
       encodeURIComponent(query);
-    const searchRes = await fetchWithBudget(fetchImpl, searchUrl, { headers }, deadline);
-    if (!searchRes.ok) return null;
-    const searchData = await searchRes.json();
-    const hits = (searchData && searchData.query && searchData.query.search) || [];
-    if (!hits.length) return null;
-
-    const topTitle = hits[0].title;
-    // Fetch clean plain-text intro extract via MediaWiki query API (CORS-friendly, no HTML entities)
-    const extractUrl =
-      'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=' +
-      encodeURIComponent(topTitle);
-    const extRes = await fetchWithBudget(fetchImpl, extractUrl, { headers }, deadline);
-    if (extRes.ok) {
-      const extData = await extRes.json();
-      const pages = extData && extData.query && extData.query.pages;
-      const firstPage = pages && Object.values(pages)[0];
-      if (firstPage && firstPage.extract) {
-        const finalTitle = firstPage.title || topTitle;
-        return {
-          title: finalTitle,
-          extract: firstPage.extract.trim(),
-          url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(finalTitle.replace(/ /g, '_')),
-        };
-      }
-    }
-
-    const snippet = decodeEntities((hits[0].snippet || '').replace(/<[^>]+>/g, ''));
+    const res = await fetchWithBudget(fetchImpl, url, { headers }, deadline);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const pages = (data && data.query && data.query.pages) || null;
+    if (!pages) return null;
+    const list = Object.values(pages).sort((a, b) => (a.index || 99) - (b.index || 99));
+    if (!list.length) return null;
+    const best = list.find((p) => p.extract && p.extract.trim()) || list[0];
+    const title = best.title;
+    const extract = best.extract && best.extract.trim()
+      ? best.extract.trim()
+      : decodeEntities((best.snippet || '').replace(/<[^>]+>/g, ''));
+    if (!extract) return null;
     return {
-      title: topTitle,
-      extract: snippet,
-      url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(topTitle.replace(/ /g, '_')),
+      title,
+      extract,
+      url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')),
     };
   } catch {
     return null;
